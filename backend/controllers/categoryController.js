@@ -24,6 +24,21 @@ export const getAdminCategories = async (req, res) => {
   }
 };
 
+// @desc    Get category by ID
+// @route   GET /api/categories/:id
+// @access  Public
+export const getCategoryById = async (req, res) => {
+  try {
+    const [categories] = await pool.query('SELECT * FROM categories WHERE id = ?', [req.params.id]);
+    if (categories.length === 0) {
+      return res.status(404).json({ status: 'error', message: 'Category not found' });
+    }
+    res.json({ status: 'success', data: categories[0] });
+  } catch (error) {
+    res.status(500).json({ status: 'error', message: 'Server error' });
+  }
+};
+
 // @desc    Create a category
 // @route   POST /api/categories
 // @access  Private/Admin

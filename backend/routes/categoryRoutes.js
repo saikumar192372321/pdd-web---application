@@ -2,6 +2,7 @@ import express from 'express';
 import {
   getCategories,
   getAdminCategories,
+  getCategoryById,
   createCategory,
   updateCategory,
   deleteCategory
@@ -17,6 +18,7 @@ router.route('/')
 router.get('/admin', protect, admin, getAdminCategories);
 
 router.route('/:id')
+  .get(getCategoryById)
   .put(protect, admin, updateCategory)
   .delete(protect, admin, deleteCategory);
 

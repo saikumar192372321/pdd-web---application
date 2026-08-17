@@ -62,9 +62,14 @@ export const getProducts = async (req, res) => {
     const total = countResult[0].total;
 
     // Pagination
-    const offset = (page - 1) * limit;
+    let parsedPage = parseInt(page) || 1;
+    if (parsedPage < 1) parsedPage = 1;
+    let parsedLimit = parseInt(limit) || 12;
+    if (parsedLimit < 1) parsedLimit = 12;
+
+    const offset = (parsedPage - 1) * parsedLimit;
     query += ' LIMIT ? OFFSET ?';
-    queryParams.push(parseInt(limit), parseInt(offset));
+    queryParams.push(parsedLimit, offset);
 
     const [products] = await pool.query(query, queryParams);
 

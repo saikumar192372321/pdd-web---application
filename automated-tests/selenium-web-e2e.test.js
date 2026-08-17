@@ -247,7 +247,7 @@ async function runAddressTests() {
 
   ({ res, elapsed } = await time(() => api.post('/addresses', {
     name: 'Test User', phone: '9876543210',
-    address_line1: '123 Test Street', city: 'Mumbai',
+    address_line: '123 Test Street', city: 'Mumbai',
     state: 'Maharashtra', pincode: '400001', is_default: false
   }, { headers })));
   recordTest(suite, 'POST /addresses creates address returns 201', res.status === 201 || res.status === 200, '', elapsed);

@@ -164,6 +164,12 @@ jobs:
         env:
           NODE_ENV: production
 
+      - name: 🚀 Start Frontend Server
+        working-directory: frontend
+        run: |
+          npm run dev -- --port 5173 &
+          sleep 5
+
       - name: 📦 Install Test Suite Dependencies
         working-directory: automated-tests
         run: npm ci || npm install
