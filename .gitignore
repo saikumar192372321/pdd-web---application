@@ -1,0 +1,18 @@
+# VSN Traders — Dependencies & Build Artifacts
+node_modules/
+dist/
+.env
+.env.local
+*.log
+npm-debug.log*
+coverage/
+reports/
+*.xlsx
+*.zip
+.DS_Store
+Thumbs.db
+backend/uploads/
+automated-tests/web-results.json
+automated-tests/security-results.json
+automated-tests/load-results.json
+automated-tests/mobile-results.json

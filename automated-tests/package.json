@@ -1,0 +1,19 @@
+{
+  "name": "automated-tests",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "autocannon": "^8.0.0",
+    "axios": "^1.19.0",
+    "dayjs": "^1.11.22",
+    "exceljs": "^4.4.0",
+    "uuid": "^14.0.1"
+  }
+}

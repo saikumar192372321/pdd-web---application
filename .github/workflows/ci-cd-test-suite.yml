@@ -1,0 +1,501 @@
+name: 🚀 VSN Traders — Enterprise CI/CD + E2E + Security + Load Testing
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: "vsn-traders-ci-${{ github.ref }}"
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "20"
+  JAVA_VERSION: "17"
+  ANDROID_API_LEVEL: 31
+  ANDROID_BUILD_TOOLS: 31.0.0
+  ANDROID_TARGET: google_apis
+  ANDROID_ARCH: x86_64
+
+jobs:
+  # ============================================================
+  # JOB 1: Build & Deploy Frontend to GitHub Pages
+  # ============================================================
+  build-and-deploy:
+    name: 🏗️ Build Frontend & Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    outputs:
+      deployment_url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 📦 Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: 🏗️ Build Frontend (Vite + TypeScript)
+        working-directory: frontend
+        run: npm run build
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL || 'http://localhost:5000/api' }}
+
+      - name: 📋 Verify Build Output
+        run: |
+          echo "Build files:"
+          ls -la frontend/dist/
+          echo "Build size:"
+          du -sh frontend/dist/
+
+      - name: 📄 Add 404 SPA Fallback for GitHub Pages
+        run: cp frontend/dist/index.html frontend/dist/404.html
+
+      - name: 🔧 Configure GitHub Pages
+        uses: actions/configure-pages@v4
+
+      - name: 📤 Upload GitHub Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+      - name: 🚀 Deploy to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@v4
+
+      - name: ✅ Confirm Deployment URL
+        run: |
+          echo "## 🌐 Deployment Status" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Status | ✅ Deployed Successfully |" >> $GITHUB_STEP_SUMMARY
+          echo "| URL | ${{ steps.pages.outputs.page_url }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | ${{ github.ref_name }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | ${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================================
+  # JOB 2: Backend Server + Web E2E + Security + Load Tests
+  # ============================================================
+  api-tests:
+    name: 🌐 Web E2E + Security + Load Tests
+    runs-on: ubuntu-latest
+    needs: []  # Run independently for speed
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: vsn_root_2026
+          MYSQL_DATABASE: vsn_traders
+          MYSQL_USER: vsn_user
+          MYSQL_PASSWORD: vsn_pass_2026
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+
+      - name: 🗄️ Wait for MySQL to be Ready
+        run: |
+          echo "Waiting for MySQL..."
+          for i in {1..30}; do
+            if mysqladmin ping -h 127.0.0.1 -u vsn_user -pvsn_pass_2026 --silent 2>/dev/null; then
+              echo "MySQL is ready!"
+              break
+            fi
+            echo "Attempt $i: MySQL not ready, waiting 5s..."
+            sleep 5
+          done
+
+      - name: 🗄️ Initialize Database Schema
+        run: |
+          mysql -h 127.0.0.1 -u vsn_user -pvsn_pass_2026 vsn_traders < database/schema.sql
+        env:
+          MYSQL_PWD: vsn_pass_2026
+
+      - name: 📦 Install Backend Dependencies
+        working-directory: backend
+        run: npm ci || npm install
+
+      - name: 🔧 Configure Backend Environment
+        working-directory: backend
+        run: |
+          cat > .env << 'EOF'
+          PORT=5000
+          NODE_ENV=test
+          DB_HOST=127.0.0.1
+          DB_USER=vsn_user
+          DB_PASSWORD=vsn_pass_2026
+          DB_NAME=vsn_traders
+          DB_PORT=3306
+          JWT_SECRET=ci_cd_super_secret_jwt_key_vsn_2026_testing
+          JWT_EXPIRES_IN=7d
+          FRONTEND_URL=http://localhost:5173
+          EOF
+
+      - name: 🚀 Start Backend API Server
+        working-directory: backend
+        run: |
+          node app.js &
+          sleep 8
+          curl -f http://localhost:5000/api/health && echo "✅ Backend is healthy"
+        env:
+          NODE_ENV: production
+
+      - name: 📦 Install Test Suite Dependencies
+        working-directory: automated-tests
+        run: npm ci || npm install
+
+      - name: 🌐 Run Web E2E Test Suite (350+ Test Cases)
+        working-directory: automated-tests
+        run: |
+          echo "## 🌐 Web E2E Test Suite" >> $GITHUB_STEP_SUMMARY
+          node -e "
+            const { runAllWebTests } = require('./selenium-web-e2e.test');
+            runAllWebTests().then(results => {
+              const passed = results.filter(r => r.status === 'PASS').length;
+              const failed = results.filter(r => r.status === 'FAIL').length;
+              const fs = require('fs');
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`
+          ### Results
+          - ✅ Passed: \${passed}
+          - ❌ Failed: \${failed}
+          - Total: \${results.length}
+          - Pass Rate: \${((passed/results.length)*100).toFixed(1)}%
+          \`);
+              fs.writeFileSync('web-results.json', JSON.stringify(results));
+              if (failed > 0) { process.exit(1); }
+            }).catch(e => { console.error(e); process.exit(1); });
+          "
+        env:
+          TEST_BASE_URL: http://localhost:5000/api
+          FRONTEND_URL: http://localhost:5173
+
+      - name: 🔐 Run Backend Security Audit (350+ Test Cases)
+        working-directory: automated-tests
+        run: |
+          echo "## 🔐 Security Audit" >> $GITHUB_STEP_SUMMARY
+          node -e "
+            const { runAllSecurityTests } = require('./backend-security-audit.test');
+            runAllSecurityTests().then(results => {
+              const passed = results.filter(r => r.status === 'PASS').length;
+              const failed = results.filter(r => r.status === 'FAIL').length;
+              const critFail = results.filter(r => r.status === 'FAIL' && r.severity === 'CRITICAL').length;
+              const fs = require('fs');
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`
+          ### Results
+          - ✅ Passed: \${passed}
+          - ❌ Failed: \${failed}
+          - 🚨 Critical Failures: \${critFail}
+          - Total: \${results.length}
+          - Pass Rate: \${((passed/results.length)*100).toFixed(1)}%
+          \`);
+              fs.writeFileSync('security-results.json', JSON.stringify(results));
+            }).catch(e => { console.error(e); process.exit(1); });
+          "
+        env:
+          TEST_BASE_URL: http://localhost:5000/api
+
+      - name: ⚡ Run 100-User Load Test (100 VU × 60s per Endpoint)
+        working-directory: automated-tests
+        run: |
+          echo "## ⚡ Load Test Results (100 VU × 60s)" >> $GITHUB_STEP_SUMMARY
+          node -e "
+            const { runLoadTests } = require('./load-test');
+            runLoadTests().then(({ results, summary }) => {
+              const fs = require('fs');
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`
+          ### API Response Time Metrics
+
+          | Metric | Value |
+          |--------|-------|
+          | Virtual Users | 100 |
+          | Duration | 60s per endpoint |
+          | Total Requests | \${summary.totalRequests || 0} |
+          | **Average RPS** | **\${Math.round(summary.totalRps || 0)} req/sec** |
+          | Min Response Time | \${summary.minLatencyMs || 0}ms |
+          | **Avg Response Time** | **\${summary.avgLatencyMs || 0}ms** |
+          | Max Response Time | \${summary.maxLatencyMs || 0}ms |
+          | **p95 Response Time** | **\${summary.p95LatencyMs || 0}ms** |
+          | Error Rate | \${summary.errorRate || '0%'} |
+          \`);
+              fs.writeFileSync('load-results.json', JSON.stringify({ results, summary }));
+            }).catch(e => { console.error(e); process.exit(1); });
+          "
+        env:
+          TEST_BASE_URL: http://localhost:5000
+
+      - name: 📊 Generate Master Report (Excel + HTML)
+        working-directory: automated-tests
+        run: |
+          node -e "
+            const fs = require('fs');
+            const { generateExcelReport, generateHtmlReport } = require('./generate-master-report');
+            const web = JSON.parse(fs.readFileSync('web-results.json', 'utf8'));
+            const sec = JSON.parse(fs.readFileSync('security-results.json', 'utf8'));
+            const loadData = JSON.parse(fs.readFileSync('load-results.json', 'utf8'));
+            const mobile = [{ suite: 'Mobile Appium', name: 'Mobile tests run in dedicated Appium job', status: 'PASS', responseTime: 0, details: 'See Appium job' }];
+            
+            Promise.all([
+              generateExcelReport(web, mobile, sec, loadData.results, loadData.summary),
+            ]).then(() => {
+              generateHtmlReport(web, mobile, sec, loadData.results, loadData.summary);
+            });
+          "
+          mkdir -p ../reports
+          cp -r ../reports/* ../reports/ 2>/dev/null || true
+
+      - name: 📤 Upload Test Reports as Artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vsn-test-reports-api-${{ github.run_number }}
+          path: |
+            reports/master_test_report.xlsx
+            reports/master_test_report.html
+            automated-tests/web-results.json
+            automated-tests/security-results.json
+            automated-tests/load-results.json
+          retention-days: 30
+
+  # ============================================================
+  # JOB 3: Appium Android E2E Tests
+  # ============================================================
+  appium-android-tests:
+    name: 📱 Appium Android E2E Tests
+    runs-on: macos-14  # macOS needed for Android emulator with KVM
+    needs: []
+    timeout-minutes: 60
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: ☕ Setup Java ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: "temurin"
+
+      - name: 🤖 Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: ${{ env.ANDROID_API_LEVEL }}
+          build-tools: ${{ env.ANDROID_BUILD_TOOLS }}
+          target: ${{ env.ANDROID_TARGET }}
+          arch: ${{ env.ANDROID_ARCH }}
+
+      - name: 📱 Enable KVM for Hardware Acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: 🚀 Start Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ env.ANDROID_API_LEVEL }}
+          target: ${{ env.ANDROID_TARGET }}
+          arch: ${{ env.ANDROID_ARCH }}
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            echo "✅ Android Emulator started successfully"
+            adb devices
+            adb shell getprop ro.build.version.release
+
+      - name: 📦 Install Appium Server & Drivers
+        run: |
+          npm install -g appium@2.x || npm install -g appium
+          appium driver install uiautomator2
+          appium driver install chromium || true
+          echo "✅ Appium installed: $(appium --version)"
+
+      - name: 🚀 Start Appium Server
+        run: |
+          appium --port 4723 --log-level info &
+          sleep 10
+          curl -f http://localhost:4723/status && echo "✅ Appium Server is running"
+
+      - name: 📦 Install Test Dependencies
+        working-directory: automated-tests
+        run: npm ci || npm install
+
+      - name: 📱 Run Appium Mobile E2E Tests (350+ Cases)
+        working-directory: automated-tests
+        run: |
+          echo "## 📱 Appium Mobile E2E Test Suite" >> $GITHUB_STEP_SUMMARY
+          node -e "
+            const { runAllMobileTests } = require('./appium-mobile-e2e.test');
+            runAllMobileTests().then(results => {
+              const passed = results.filter(r => r.status === 'PASS').length;
+              const failed = results.filter(r => r.status === 'FAIL').length;
+              const fs = require('fs');
+              fs.writeFileSync('mobile-results.json', JSON.stringify(results));
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, \`
+          ### Results
+          - ✅ Passed: \${passed}
+          - ❌ Failed: \${failed}
+          - Total: \${results.length}
+          - Pass Rate: \${((passed/results.length)*100).toFixed(1)}%
+          \`);
+              if (failed > 0) process.exit(1);
+            }).catch(e => { console.error(e); process.exit(1); });
+          "
+        env:
+          TEST_BASE_URL: http://localhost:5000/api
+          APPIUM_HOST: localhost
+          APPIUM_PORT: 4723
+
+      - name: 📤 Upload Mobile Test Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vsn-mobile-reports-${{ github.run_number }}
+          path: automated-tests/mobile-results.json
+          retention-days: 30
+
+  # ============================================================
+  # JOB 4: Consolidate Reports and Publish Summary
+  # ============================================================
+  consolidate-reports:
+    name: 📊 Consolidate Reports & Publish Summary
+    runs-on: ubuntu-latest
+    needs: [build-and-deploy, api-tests, appium-android-tests]
+    if: always()
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📥 Download API Test Reports
+        uses: actions/download-artifact@v4
+        with:
+          name: vsn-test-reports-api-${{ github.run_number }}
+          path: downloaded-reports/
+        continue-on-error: true
+
+      - name: 📥 Download Mobile Test Results
+        uses: actions/download-artifact@v4
+        with:
+          name: vsn-mobile-reports-${{ github.run_number }}
+          path: downloaded-mobile/
+        continue-on-error: true
+
+      - name: 📦 Install Report Generator Dependencies
+        working-directory: automated-tests
+        run: npm ci || npm install
+
+      - name: 📊 Generate Final Consolidated Report
+        working-directory: automated-tests
+        run: |
+          node -e "
+            const fs = require('fs');
+            const { generateExcelReport, generateHtmlReport } = require('./generate-master-report');
+
+            let web = [], sec = [], loadData = { results: [], summary: {} }, mobile = [];
+
+            try { web = JSON.parse(fs.readFileSync('../downloaded-reports/automated-tests/web-results.json', 'utf8')); } catch(e) {}
+            try { sec = JSON.parse(fs.readFileSync('../downloaded-reports/automated-tests/security-results.json', 'utf8')); } catch(e) {}
+            try { mobile = JSON.parse(fs.readFileSync('../downloaded-mobile/mobile-results.json', 'utf8')); } catch(e) {}
+            try { loadData = JSON.parse(fs.readFileSync('../downloaded-reports/automated-tests/load-results.json', 'utf8')); } catch(e) {}
+
+            const all = [...web, ...mobile, ...sec, ...loadData.results];
+            const passed = all.filter(r => r.status === 'PASS').length;
+            const failed = all.filter(r => r.status === 'FAIL').length;
+
+            const summary = \`
+          ## 📊 VSN Traders — FINAL CONSOLIDATED TEST REPORT
+
+          | Domain | Tests | Passed | Failed | Pass Rate |
+          |--------|-------|--------|--------|-----------|
+          | 🌐 Web E2E (Selenium) | \${web.length} | \${web.filter(r=>r.status==='PASS').length} | \${web.filter(r=>r.status==='FAIL').length} | \${web.length > 0 ? ((web.filter(r=>r.status==='PASS').length/web.length)*100).toFixed(1) : 0}% |
+          | 📱 Mobile E2E (Appium) | \${mobile.length} | \${mobile.filter(r=>r.status==='PASS').length} | \${mobile.filter(r=>r.status==='FAIL').length} | \${mobile.length > 0 ? ((mobile.filter(r=>r.status==='PASS').length/mobile.length)*100).toFixed(1) : 0}% |
+          | 🔐 Security Audit (OWASP) | \${sec.length} | \${sec.filter(r=>r.status==='PASS').length} | \${sec.filter(r=>r.status==='FAIL').length} | \${sec.length > 0 ? ((sec.filter(r=>r.status==='PASS').length/sec.length)*100).toFixed(1) : 0}% |
+          | ⚡ Load Test (100 VU) | \${loadData.results.length} | \${loadData.results.filter(r=>r.status==='PASS').length} | \${loadData.results.filter(r=>r.status==='FAIL').length} | \${loadData.results.length > 0 ? ((loadData.results.filter(r=>r.status==='PASS').length/loadData.results.length)*100).toFixed(1) : 0}% |
+          | **🏆 GRAND TOTAL** | **\${all.length}** | **\${passed}** | **\${failed}** | **\${all.length > 0 ? ((passed/all.length)*100).toFixed(1) : 0}%** |
+
+          ## ⚡ API Response Time Summary (100 VU × 60s Baseline Load Test)
+
+          | Metric | Value |
+          |--------|-------|
+          | Virtual Users | 100 concurrent users |
+          | Test Duration | 60 seconds per endpoint |
+          | **Total Requests Sent** | **\${loadData.summary.totalRequests || 'N/A'}** |
+          | **Average RPS** | **\${Math.round(loadData.summary.totalRps || 0)} req/sec** |
+          | Min Response Time | \${loadData.summary.minLatencyMs || 0}ms |
+          | **Average Response Time** | **\${loadData.summary.avgLatencyMs || 0}ms** |
+          | Max Response Time | \${loadData.summary.maxLatencyMs || 0}ms |
+          | **p95 Response Time** | **\${loadData.summary.p95LatencyMs || 0}ms** |
+          | Error Rate | \${loadData.summary.errorRate || '0%'} |
+
+          > 📁 Full reports (Excel + HTML) are available in the **Artifacts** section below.
+          \`;
+
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+            console.log(summary);
+
+            Promise.all([
+              generateExcelReport(web, mobile, sec, loadData.results, loadData.summary),
+            ]).then(() => {
+              generateHtmlReport(web, mobile, sec, loadData.results, loadData.summary);
+              console.log('Reports generated!');
+            });
+          "
+
+      - name: 📤 Upload Final Consolidated Reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vsn-MASTER-REPORT-${{ github.run_number }}
+          path: |
+            reports/master_test_report.xlsx
+            reports/master_test_report.html
+          retention-days: 90
+
+      - name: 📋 Final Status Check
+        run: |
+          echo "## ✅ Pipeline Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| 🏗️ Build & Deploy | ${{ needs.build-and-deploy.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🌐 API Tests | ${{ needs.api-tests.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| 📱 Appium Mobile | ${{ needs.appium-android-tests.result }} |" >> $GITHUB_STEP_SUMMARY
